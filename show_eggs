@@ -1,0 +1,74 @@
+-- Roblox Studio: Play -> Client -> Command Bar
+local BIOME = "Forest"
+local COLUMNS, SPACING, DISTANCE = 4, 6, 9
+
+local storage = game:GetService("ReplicatedStorage")
+local player = game:GetService("Players").LocalPlayer
+assert(player, "Run on the client")
+local character = player.Character or player.CharacterAdded:Wait()
+local root = character:WaitForChild("HumanoidRootPart")
+local areas = require(storage.Data.Areas).Directory
+local records = require(storage.Shared.Util.EggRecords)
+local area = assert(areas[BIOME], "Unknown biome: " .. BIOME)
+local ids, seen = {}, {}
+for _, entry in ipairs(area.DropTable) do
+	local id = entry[1]
+	if not seen[id] then
+		seen[id] = true
+		table.insert(ids, id)
+	end
+end
+assert(#ids > 0, "Empty DropTable")
+
+local forward = (root.CFrame.LookVector * Vector3.new(1, 0, 1)).Unit
+local right = forward:Cross(Vector3.yAxis)
+local origin = root.Position
+local params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Exclude
+params.FilterDescendantsInstances = {character}
+params.RespectCanCollide = true
+local folder = Instance.new("Folder")
+folder.Name = "LocalBiomeEggPreview"
+local old = workspace:FindFirstChild(folder.Name)
+if old and old:GetAttribute("LocalPreview") then old:Destroy() end
+folder:SetAttribute("LocalPreview", true)
+folder.Parent = workspace
+
+local function display(index, id)
+	local row = math.floor((index - 1) / COLUMNS)
+	local count = math.min(COLUMNS, #ids - row * COLUMNS)
+	local offset = (index - 1) % COLUMNS - (count - 1) / 2
+	local point = origin + forward * (DISTANCE + row * SPACING) + right * offset * SPACING
+	local hit = workspace:Raycast(point, -Vector3.yAxis * 100, params)
+	assert(hit, "No ground at preview position")
+	local template = records.EggModelTemplate(id, {})
+	if not folder.Parent then return end
+	local egg = template:Clone()
+	egg.Name = id
+	for _, part in ipairs(egg:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+		elseif part:IsA("BaseScript") then
+			part.Enabled = false
+		end
+	end
+	local bounds, size = egg:GetBoundingBox()
+	local extent = math.max(size.X, size.Z)
+	if extent > SPACING * 0.85 then
+		egg:ScaleTo(egg:GetScale() * SPACING * 0.85 / extent)
+		bounds, size = egg:GetBoundingBox()
+	end
+	local center = hit.Position + Vector3.yAxis * (size.Y / 2)
+	egg:PivotTo(CFrame.lookAt(center, center - forward) * bounds:ToObjectSpace(egg:GetPivot()))
+	egg.Parent = folder
+end
+
+for index, id in ipairs(ids) do
+	task.spawn(function()
+		local ok, err = pcall(display, index, id)
+		if not ok then warn(BIOME, id, err) end
+	end)
+end
