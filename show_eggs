@@ -16,6 +16,50 @@ local character = player.Character or player.CharacterAdded:Wait()
 local root = character:WaitForChild("HumanoidRootPart")
 local areas = require(storage.Data.Areas).Directory
 local records = require(storage.Shared.Util.EggRecords)
+local assets = require(storage.Data.Assets).Directory
+local effects = storage.Assets.Particles:FindFirstChild("EggRarityVFX")
+if not effects then warn("EggRarityVFX missing, showing plain eggs") end
+
+-- Same rank selection as Shared.Eggs.EggRenderer.
+local function raritySource(rank)
+	local best, bestRank = nil, -1
+	for _, source in ipairs(effects:GetChildren()) do
+		local digits, suffix = source.Name:match("^RarityNumber(%d+)(%+?)$")
+		local level = tonumber(digits)
+		if level and level > bestRank and (level == rank or (suffix == "+" and level <= rank)) then
+			best, bestRank = source, level
+		end
+	end
+	return best
+end
+
+local function attachRarityVfx(egg, id)
+	if not effects then return end
+	local rarity = assets[id].Rarity
+	local source = raritySource(rarity.Rank)
+	if not source then return end
+	local hitbox = egg:FindFirstChild("Hitbox")
+	assert(hitbox and hitbox:IsA("BasePart"), "Missing egg Hitbox")
+	local bundle = Instance.new("Model")
+	for _, child in ipairs(source:GetChildren()) do
+		child:Clone().Parent = bundle
+	end
+	bundle:ScaleTo(hitbox.Size.Y / math.max(source:GetAttribute("HitboxSizeY") or 5, 1))
+	for _, obj in ipairs(bundle:GetDescendants()) do
+		if obj:IsA("ParticleEmitter") then
+			if rarity._id == "Secret" or rarity._id == "Eternal" then
+				obj.Brightness *= 1.1
+			end
+			obj.Enabled = true
+		elseif obj:IsA("BaseScript") then
+			obj.Enabled = false
+		end
+	end
+	for _, child in ipairs(bundle:GetChildren()) do
+		child.Parent = hitbox
+	end
+	bundle:Destroy()
+end
 
 local forward = (root.CFrame.LookVector * Vector3.new(1, 0, 1)).Unit
 local right = forward:Cross(Vector3.yAxis)
@@ -59,6 +103,8 @@ local function display(group, id, row, offset)
 	end
 	local center = base + Vector3.yAxis * (size.Y / 2)
 	egg:PivotTo(CFrame.lookAt(center, center - forward) * bounds:ToObjectSpace(egg:GetPivot()))
+	local ok, err = pcall(attachRarityVfx, egg, id)
+	if not ok then warn("Egg VFX:", id, err) end
 	egg.Parent = group
 end
 
