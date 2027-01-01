@@ -1,6 +1,13 @@
 -- Roblox Studio: Play -> Client -> Command Bar
-local BIOME = "Forest"
-local COLUMNS, SPACING, DISTANCE = 4, 6, 9
+-- Remove or comment out names to hide those biomes.
+local BIOMES = {
+	"Forest", "Desert", "Snow", "Jungle", "Volcano",
+	"Lake", "Tundra", "Alien", "Cosmic", "Prehistoric",
+	"Cherry Blossom", "Enchanted Forest", "Stormlands", "Abyss Ocean",
+	"Titan Temple", "Light Dark", "Christmas Village", "Candycane Forest",
+	"Nutcracker Kingdom", "Krampus Castle",
+}
+local COLUMNS, SPACING, DISTANCE = 8, 5, 9
 
 local storage = game:GetService("ReplicatedStorage")
 local player = game:GetService("Players").LocalPlayer
@@ -9,16 +16,6 @@ local character = player.Character or player.CharacterAdded:Wait()
 local root = character:WaitForChild("HumanoidRootPart")
 local areas = require(storage.Data.Areas).Directory
 local records = require(storage.Shared.Util.EggRecords)
-local area = assert(areas[BIOME], "Unknown biome: " .. BIOME)
-local ids, seen = {}, {}
-for _, entry in ipairs(area.DropTable) do
-	local id = entry[1]
-	if not seen[id] then
-		seen[id] = true
-		table.insert(ids, id)
-	end
-end
-assert(#ids > 0, "Empty DropTable")
 
 local forward = (root.CFrame.LookVector * Vector3.new(1, 0, 1)).Unit
 local right = forward:Cross(Vector3.yAxis)
@@ -34,13 +31,12 @@ if old and old:GetAttribute("LocalPreview") then old:Destroy() end
 folder:SetAttribute("LocalPreview", true)
 folder.Parent = workspace
 
-local function display(index, id)
-	local row = math.floor((index - 1) / COLUMNS)
-	local count = math.min(COLUMNS, #ids - row * COLUMNS)
-	local offset = (index - 1) % COLUMNS - (count - 1) / 2
+local ground = workspace:Raycast(origin, -Vector3.yAxis * 100, params)
+local floorY = ground and ground.Position.Y or origin.Y - root.Size.Y / 2 - character.Humanoid.HipHeight
+local function display(group, id, row, offset)
 	local point = origin + forward * (DISTANCE + row * SPACING) + right * offset * SPACING
 	local hit = workspace:Raycast(point, -Vector3.yAxis * 100, params)
-	assert(hit, "No ground at preview position")
+	local base = hit and hit.Position or Vector3.new(point.X, floorY, point.Z)
 	local template = records.EggModelTemplate(id, {})
 	if not folder.Parent then return end
 	local egg = template:Clone()
@@ -61,14 +57,50 @@ local function display(index, id)
 		egg:ScaleTo(egg:GetScale() * SPACING * 0.85 / extent)
 		bounds, size = egg:GetBoundingBox()
 	end
-	local center = hit.Position + Vector3.yAxis * (size.Y / 2)
+	local center = base + Vector3.yAxis * (size.Y / 2)
 	egg:PivotTo(CFrame.lookAt(center, center - forward) * bounds:ToObjectSpace(egg:GetPivot()))
-	egg.Parent = folder
+	egg.Parent = group
 end
 
-for index, id in ipairs(ids) do
-	task.spawn(function()
-		local ok, err = pcall(display, index, id)
-		if not ok then warn(BIOME, id, err) end
-	end)
+local jobs = {}
+local startRow = 0
+for _, biome in ipairs(BIOMES) do
+	local area = areas[biome]
+	if not area or not area.DropTable then
+		warn("Unknown biome or missing DropTable:", biome)
+	elseif not folder:FindFirstChild(biome) then
+		local group = Instance.new("Folder")
+		group.Name = biome
+		group.Parent = folder
+		local ids, seen = {}, {}
+		for _, entry in ipairs(area.DropTable) do
+			local id = entry[1]
+			if not seen[id] then
+				seen[id] = true
+				table.insert(ids, id)
+			end
+		end
+		for index, id in ipairs(ids) do
+			local row = math.floor((index - 1) / COLUMNS)
+			local count = math.min(COLUMNS, #ids - row * COLUMNS)
+			local offset = (index - 1) % COLUMNS - (count - 1) / 2
+			table.insert(jobs, {group, id, startRow + row, offset})
+		end
+		startRow += math.ceil(#ids / COLUMNS)
+	end
+end
+
+-- Limit concurrent asset requests.
+local nextJob = 1
+local function worker()
+	while folder.Parent and nextJob <= #jobs do
+		local job = jobs[nextJob]
+		nextJob += 1
+		local ok, err = pcall(display, table.unpack(job))
+		if not ok then warn(job[1].Name, job[2], err) end
+		task.wait()
+	end
+end
+for _ = 1, math.min(6, #jobs) do
+	task.spawn(worker)
 end
